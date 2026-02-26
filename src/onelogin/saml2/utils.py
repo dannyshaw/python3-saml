@@ -397,6 +397,11 @@ class OneLogin_Saml2_Utils(object):
         Converts a SAML2 timestamp on the form yyyy-mm-ddThh:mm:ss(\.s+)?Z
         to a UNIX timestamp. The sub-second part is ignored.
 
+        Uses datetime.fromisoformat() instead of datetime.strptime() to avoid
+        a CPython issue where strptime can raise
+        ``TypeError: cannot use a bytes pattern on a string-like object``
+        under concurrent threaded use (e.g. gunicorn with threads).
+
         :param timestr: The time we should convert (SAML Timestamp).
         :type: string
 
@@ -404,15 +409,12 @@ class OneLogin_Saml2_Utils(object):
         :rtype: int
         """
         try:
-            data = datetime.strptime(timestr, OneLogin_Saml2_Utils.TIME_FORMAT).replace(tzinfo=timezone.utc)
-        except ValueError:
-            try:
-                data = datetime.strptime(timestr, OneLogin_Saml2_Utils.TIME_FORMAT_2).replace(tzinfo=timezone.utc)
-            except ValueError:
-                elem = OneLogin_Saml2_Utils.TIME_FORMAT_WITH_FRAGMENT.match(timestr)
-                if not elem:
-                    raise Exception("time data %s does not match format %s" % (timestr, r"yyyy-mm-ddThh:mm:ss(\.s+)?Z"))
-                data = datetime.strptime(elem.groups()[0] + "Z", OneLogin_Saml2_Utils.TIME_FORMAT).replace(tzinfo=timezone.utc)
+            # Replace trailing 'Z' with '+00:00' for Python 3.7-3.10 compat
+            # (fromisoformat only supports the 'Z' suffix from Python 3.11+)
+            normalized = timestr.replace("Z", "+00:00") if timestr.endswith("Z") else timestr
+            data = datetime.fromisoformat(normalized)
+        except (ValueError, TypeError):
+            raise Exception("time data %s does not match format %s" % (timestr, r"yyyy-mm-ddThh:mm:ss(\.s+)?Z"))
 
         return int(data.timestamp())
 
